@@ -206,7 +206,7 @@ int main(void)
 
     if (!device_is_ready(imu_vdd))
     {
-        LOG_ERR("Regulator LDO1 not ready!");
+        LOG_ERR("LDO1 not ready!");
         return -1;
     }
 
@@ -232,7 +232,7 @@ int main(void)
         return -1;
     }
 
-    LOG_INF("IMU zainicjalizowane poprawnie!");
+    LOG_INF("IMU init successfull!");
 
 #if defined(CONFIG_BT)
     if (ble_init() < 0)
@@ -392,6 +392,7 @@ int main(void)
                 px = 0.0f;
                 py = 0.0f;
             }
+            // TODO: implement de-drifting
             vx = 0.0f;
             vy = 0.0f;
             vz = 0.0f;
