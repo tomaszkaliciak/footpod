@@ -200,6 +200,17 @@ static int ble_init(void)
 static const struct device *imu = DEVICE_DT_GET(DT_ALIAS(imu0));
 static const struct device *imu_vdd = DEVICE_DT_GET(DT_NODELABEL(imu_vdd));
 
+static int16_t clamp_i16(float v)
+{
+    if (v > 32767.0f) {
+        return 32767;
+    }
+    if (v < -32768.0f) {
+        return -32768;
+    }
+    return (int16_t)v;
+}
+
 int main(void)
 {
     int ret;
@@ -389,6 +400,10 @@ int main(void)
                             last_cadence_spm, (double)total_dist_m);
 #endif
                 }
+                else
+                {
+                    last_step_ms = now;
+                }
                 px = 0.0f;
                 py = 0.0f;
             }
@@ -453,12 +468,12 @@ int main(void)
         /* BLE notify raw IMU every 100 ms (10 Hz) */
         if (now - last_imu_notify_ms >= 100)
         {
-            imu_data[0] = (int16_t)(ax_ms2 * 1000.0f / G_TO_MS2);
-            imu_data[1] = (int16_t)(ay_ms2 * 1000.0f / G_TO_MS2);
-            imu_data[2] = (int16_t)(az_ms2 * 1000.0f / G_TO_MS2);
-            imu_data[3] = (int16_t)(gyroscope.axis.x * 100.0f);
-            imu_data[4] = (int16_t)(gyroscope.axis.y * 100.0f);
-            imu_data[5] = (int16_t)(gyroscope.axis.z * 100.0f);
+            imu_data[0] = clamp_i16(ax_ms2 * 1000.0f / G_TO_MS2);
+            imu_data[1] = clamp_i16(ay_ms2 * 1000.0f / G_TO_MS2);
+            imu_data[2] = clamp_i16(az_ms2 * 1000.0f / G_TO_MS2);
+            imu_data[3] = clamp_i16(gyroscope.axis.x * 10.0f);
+            imu_data[4] = clamp_i16(gyroscope.axis.y * 10.0f);
+            imu_data[5] = clamp_i16(gyroscope.axis.z * 10.0f);
             bt_gatt_notify(NULL, &imu_svc.attrs[2], imu_data, sizeof(imu_data));
             last_imu_notify_ms = now;
         }
