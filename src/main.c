@@ -10,47 +10,30 @@
 #include <zephyr/drivers/regulator.h>
 
 #if defined(CONFIG_BT)
-
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/bluetooth/uuid.h>
 #include <zephyr/bluetooth/hci.h>
-
 #endif /* CONFIG_BT */
 
 #include "Fusion/Fusion.h"
 
 LOG_MODULE_REGISTER(FOOTPOD, LOG_LEVEL_DBG);
 
-/* UART output format:
- * 1 = format for https://adafruit.github.io/Adafruit_WebSerial_3DModelViewer ("Orientation: yaw, pitch, roll")
- * 0 = CSV ("ax ay az gx gy gz steps")
- */
 #define OUTPUT_MODE_3D 0
 
 #define RAD_TO_DEG 57.2957795f
 #define G_TO_MS2 9.80665f
 #define SAMPLE_RATE_HZ 100.0f
 
-/* Zero Velocity Update params */
-#define ZUPT_GYRO_THRESH_DPS 25.0f // [deg/s]
-#define ZUPT_ACCEL_THRESH_G 0.20f  // [g]
+#define ZUPT_GYRO_THRESH_DPS 25.0f
+#define ZUPT_ACCEL_THRESH_G 0.20f
 #define ZUPT_CONFIRM_SAMPLES 5
 #define MIN_STEP_TIME_MS 250
 
 #if defined(CONFIG_BT)
 
-/* Bluetooth SIG RSC Measurement (0x2A53):
- * Byte 0:     Flags = 0x03 (bit 0: Stride Length present, bit 1: Total Distance present)
- * Bytes 1-2:  Instantaneous Speed (uint16 LE, 1/256 m/s)
- * Byte 3:     Instantaneous Cadence (uint8, 1/min = SPM)
- * Bytes 4-5:  Instantaneous Stride Length (uint16 LE, unit = cm)
- * Bytes 6-9:  Total Distance (uint32 LE, unit = decimeter)
- */
-
 static uint8_t footpod_data[10];
-
-/* RSC Feature (0x2A54) - uint16 LE: bit 0 = Stride Length, bit 1 = Total Distance */
 static uint8_t rsc_feature_data[2] = {0x03, 0x00};
 
 static ssize_t footpod_read(
@@ -101,25 +84,11 @@ static const struct bt_uuid_128 imu_svc_uuid = BT_UUID_INIT_128(
     BT_UUID_128_ENCODE(0x12345678, 0x1234, 0x1234, 0x1234, 0x123456789012));
 static const struct bt_uuid_128 imu_char_uuid = BT_UUID_INIT_128(
     BT_UUID_128_ENCODE(0x12345678, 0x1234, 0x1234, 0x1234, 0x123456789013));
-static const struct bt_uuid_128 earth_char_uuid = BT_UUID_INIT_128(
-    BT_UUID_128_ENCODE(0x12345678, 0x1234, 0x1234, 0x1234, 0x123456789014));
 
-static int16_t imu_data[6];
-
-/* [0..2]: eax, eay, eaz [mg]; [3]: vx [mm/s]; [4]: vy [mm/s]; [5]: is_stationary (0/1) */
 static int16_t earth_data[6];
+static int16_t gyro_data[6];
 
 static ssize_t imu_read(
-    struct bt_conn *conn,
-    const struct bt_gatt_attr *attr,
-    void* buf,
-    uint16_t len,
-    uint16_t offset)
-{
-    return bt_gatt_attr_read(conn, attr, buf, len, offset, imu_data, sizeof(imu_data));
-}
-
-static ssize_t earth_read(
     struct bt_conn *conn,
     const struct bt_gatt_attr *attr,
     void *buf,
@@ -135,12 +104,6 @@ static void imu_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value)
     ARG_UNUSED(value);
 }
 
-static void earth_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value)
-{
-    ARG_UNUSED(attr);
-    ARG_UNUSED(value);
-}
-
 BT_GATT_SERVICE_DEFINE(
     imu_svc,
     BT_GATT_PRIMARY_SERVICE(&imu_svc_uuid.uuid),
@@ -149,20 +112,13 @@ BT_GATT_SERVICE_DEFINE(
         BT_GATT_PERM_READ,
         imu_read,
         NULL,
-        imu_data),
-    BT_GATT_CCC(imu_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
-    BT_GATT_CHARACTERISTIC(&earth_char_uuid.uuid,
-        BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
-        BT_GATT_PERM_READ,
-        earth_read,
-        NULL,
         earth_data),
-    BT_GATT_CCC(earth_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),);
+    BT_GATT_CCC(imu_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),);
 
 static int start_advertising(void)
 {
     static const uint8_t ad_flags[] = {BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR};
-    static const uint8_t ad_uuid16[] = {0x14, 0x18}; // RSC Service 0x1814 
+    static const uint8_t ad_uuid16[] = {0x14, 0x18};
 
     static const struct bt_data ad[] = {
         BT_DATA(BT_DATA_FLAGS, ad_flags, ARRAY_SIZE(ad_flags)),
@@ -355,7 +311,6 @@ int main(void)
             dt = 1.0f / SAMPLE_RATE_HZ;
         }
 
-        /* unit == m/s^2 */
         float ax_ms2 = (float)accel[0].val1 + (float)accel[0].val2 / 1000000.0f;
         float ay_ms2 = (float)accel[1].val1 + (float)accel[1].val2 / 1000000.0f;
         float az_ms2 = (float)accel[2].val1 + (float)accel[2].val2 / 1000000.0f;
@@ -400,6 +355,7 @@ int main(void)
         {
             zupt_count = 0;
         }
+
         if (zupt_count >= ZUPT_CONFIRM_SAMPLES)
         {
             if (!is_stationary)
@@ -435,7 +391,6 @@ int main(void)
                 px = 0.0f;
                 py = 0.0f;
             }
-            // TODO: implement de-drifting
             vx = 0.0f;
             vy = 0.0f;
             vz = 0.0f;
@@ -456,6 +411,7 @@ int main(void)
             last_speed_ms = 0.0f;
             last_cadence_spm = 0;
         }
+
 #if OUTPUT_MODE_3D
         const FusionEuler euler = FusionQuaternionToEuler(FusionAhrsGetQuaternion(&ahrs));
         printk("Orientation: %.2f, %.2f, %.2f\n",
@@ -472,46 +428,40 @@ int main(void)
         printk("%lld %lld %lld %lld %lld %lld %u\n",
                ax_u, ay_u, az_u, gx_u, gy_u, gz_u, steps);
 #endif
+
 #if defined(CONFIG_BT)
-        // Bluetooth SIG RSC (0x2A53)
-        footpod_data[0] = 0x03; 
-        // Flags: Stride Length + Total Distance present */
-        // Instantaneous Speed: 1/256 m/s (uint16 LE)
-        uint16_t speed_rsc = (uint16_t)(last_speed_ms * 256.0f);
-        sys_put_le16(speed_rsc, &footpod_data[1]);
-        /* Instantaneous Cadence: SPM (uint8, 1 byte) */
+        footpod_data[0] = 0x03;
+        sys_put_le16((uint16_t)(last_speed_ms * 256.0f), &footpod_data[1]);
         footpod_data[3] = last_cadence_spm;
-        /* Instantaneous Stride Length: cm (uint16 LE) */
-        uint16_t stride_cm = (uint16_t)(last_step_len_m * 100.0f);
-        sys_put_le16(stride_cm, &footpod_data[4]);
-        /* Total Distance: decimeters 0.1 m (uint32 LE, 4 bytes) */
-        uint32_t dist_dm = (uint32_t)(total_dist_m * 10.0f);
-        sys_put_le32(dist_dm, &footpod_data[6]);
-        /* BLE notify RSC every 500 ms (2 Hz) */
+        sys_put_le16((uint16_t)(last_step_len_m * 100.0f), &footpod_data[4]);
+        sys_put_le32((uint32_t)(total_dist_m * 10.0f), &footpod_data[6]);
+
         if (now - last_notify_ms >= 500)
         {
             bt_gatt_notify(NULL, &footpod_svc.attrs[2], footpod_data, sizeof(footpod_data));
             last_notify_ms = now;
         }
-        /* BLE notify raw IMU every 100 ms (10 Hz) */
+
         if (now - last_imu_notify_ms >= 100)
         {
-            imu_data[0] = clamp_i16(ax_ms2 * 1000.0f / G_TO_MS2);
-            imu_data[1] = clamp_i16(ay_ms2 * 1000.0f / G_TO_MS2);
-            imu_data[2] = clamp_i16(az_ms2 * 1000.0f / G_TO_MS2);
-            imu_data[3] = clamp_i16(gyroscope.axis.x * 10.0f);
-            imu_data[4] = clamp_i16(gyroscope.axis.y * 10.0f);
-            imu_data[5] = clamp_i16(gyroscope.axis.z * 10.0f);
-            bt_gatt_notify(NULL, &imu_svc.attrs[2], imu_data, sizeof(imu_data));
+            uint16_t zupt_flag = is_stationary ? 1u : 0u;
 
             earth_data[0] = clamp_i16(earth_accel_g.axis.x * 1000.0f);
             earth_data[1] = clamp_i16(earth_accel_g.axis.y * 1000.0f);
             earth_data[2] = clamp_i16(earth_accel_g.axis.z * 1000.0f);
             earth_data[3] = clamp_i16(vx * 1000.0f);
             earth_data[4] = clamp_i16(vy * 1000.0f);
-            earth_data[5] = is_stationary ? 1 : 0;
-            bt_gatt_notify(NULL, &imu_svc.attrs[5], earth_data, sizeof(earth_data));
-    
+            earth_data[5] = (int16_t)(0x10u | zupt_flag);
+            (void)bt_gatt_notify(NULL, &imu_svc.attrs[2], earth_data, sizeof(earth_data));
+
+            gyro_data[0] = clamp_i16(gyroscope.axis.x * 10.0f);
+            gyro_data[1] = clamp_i16(gyroscope.axis.y * 10.0f);
+            gyro_data[2] = clamp_i16(gyroscope.axis.z * 10.0f);
+            gyro_data[3] = clamp_i16(earth_accel_g.axis.z * 1000.0f);
+            gyro_data[4] = clamp_i16(vy * 1000.0f);
+            gyro_data[5] = (int16_t)(0x20u | zupt_flag);
+            (void)bt_gatt_notify(NULL, &imu_svc.attrs[2], gyro_data, sizeof(gyro_data));
+
             last_imu_notify_ms = now;
         }
 #endif /* CONFIG_BT */

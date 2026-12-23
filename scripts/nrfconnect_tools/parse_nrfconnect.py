@@ -6,19 +6,13 @@ import struct
 import sys
 from pathlib import Path
 
-IMU_UUID = "12345678123412341234123456789013"
-EARTH_UUID = "12345678123412341234123456789014"
+FRAME_EARTH = 0x10
+FRAME_GYRO = 0x20
 
-LINE_RE = re.compile(
-    r"Notification received from [0-9A-Fa-f-]+.*?"
-    r"(?:uuid[:= ]+(?P<uuid>[0-9A-Fa-f-]+).*?)?"
-    r"value:\s*\(0x\)\s*(?P<hex>[0-9A-Fa-f-]+)",
-    re.IGNORECASE,
-)
-UUID_RE = re.compile(r"12345678-?1234-?1234-?1234-?12345678901([34])", re.IGNORECASE)
+LINE_RE = re.compile(r"value:\s*\(0x\)\s*([0-9A-Fa-f-]+)", re.IGNORECASE)
 
-IMU_HEADER = ["accel_x_g", "accel_y_g", "accel_z_g", "gyro_x_dps", "gyro_y_dps", "gyro_z_dps"]
 EARTH_HEADER = ["earth_accel_x_g", "earth_accel_y_g", "earth_accel_z_g", "vx_ms", "vy_ms", "is_stationary"]
+GYRO_HEADER = ["gyro_x_dps", "gyro_y_dps", "gyro_z_dps", "earth_accel_z_g", "vy_ms", "is_stationary"]
 
 
 def write_csv(path: str, header: list[str], rows: list[list[float | int]]) -> None:
@@ -28,55 +22,52 @@ def write_csv(path: str, header: list[str], rows: list[list[float | int]]) -> No
         writer.writerows(rows)
 
 
-def parse_log(input_path: str) -> tuple[list[list[float]], list[list[float | int]]]:
-    imu_rows: list[list[float]] = []
+def parse_log(input_path: str) -> tuple[list[list[float | int]], list[list[float | int]]]:
     earth_rows: list[list[float | int]] = []
-    current_uuid = IMU_UUID
+    gyro_rows: list[list[float | int]] = []
 
     with open(input_path, "r", encoding="utf-8", errors="replace") as f:
         for line in f:
-            if m_uuid := UUID_RE.search(line):
-                current_uuid = IMU_UUID if m_uuid.group(1) == "3" else EARTH_UUID
-
             m = LINE_RE.search(line)
             if not m:
                 continue
 
             try:
-                data = bytes.fromhex(m.group("hex").replace("-", ""))
+                data = bytes.fromhex(m.group(1).replace("-", ""))
             except ValueError:
                 continue
 
             if len(data) < 12:
                 continue
 
-            stream = (m.group("uuid") or "").replace("-", "").lower() or current_uuid
-            a, b, c, d, e, g = struct.unpack("<hhhhhh", data[:12])
+            a, b, c, d, e, flags = struct.unpack("<hhhhhh", data[:12])
+            kind = flags & 0xF0
+            zupt = flags & 0x01
 
-            if stream == EARTH_UUID:
-                earth_rows.append([a / 1000.0, b / 1000.0, c / 1000.0, d / 1000.0, e / 1000.0, g])
-            else:
-                imu_rows.append([a / 1000.0, b / 1000.0, c / 1000.0, d / 10.0, e / 10.0, g / 10.0])
+            if kind == FRAME_EARTH:
+                earth_rows.append([a / 1000.0, b / 1000.0, c / 1000.0, d / 1000.0, e / 1000.0, zupt])
+            elif kind == FRAME_GYRO:
+                gyro_rows.append([a / 10.0, b / 10.0, c / 10.0, d / 1000.0, e / 1000.0, zupt])
 
-    return imu_rows, earth_rows
+    return earth_rows, gyro_rows
 
 
 def main() -> None:
     if len(sys.argv) < 3:
-        sys.exit(f"Usage: {Path(sys.argv[0]).name} <nrfconnect.txt> <imu.csv> [earth.csv]")
+        sys.exit(f"Usage: {Path(sys.argv[0]).name} <nrfconnect.txt> <earth.csv> [gyro.csv]")
 
-    input_path, imu_out = sys.argv[1], sys.argv[2]
-    earth_out = sys.argv[3] if len(sys.argv) >= 4 else None
+    input_path, earth_out = sys.argv[1], sys.argv[2]
+    gyro_out = sys.argv[3] if len(sys.argv) >= 4 else None
 
-    imu_rows, earth_rows = parse_log(input_path)
-    write_csv(imu_out, IMU_HEADER, imu_rows)
-    print(f"IMU: {len(imu_rows)} rows -> {imu_out}")
+    earth_rows, gyro_rows = parse_log(input_path)
+    write_csv(earth_out, EARTH_HEADER, earth_rows)
+    print(f"Earth: {len(earth_rows)} rows -> {earth_out}")
 
-    if earth_out:
-        write_csv(earth_out, EARTH_HEADER, earth_rows)
-        print(f"Earth: {len(earth_rows)} rows -> {earth_out}")
-    elif earth_rows:
-        print(f"Skipped {len(earth_rows)} earth rows (no output path given)")
+    if gyro_out:
+        write_csv(gyro_out, GYRO_HEADER, gyro_rows)
+        print(f"Gyro: {len(gyro_rows)} rows -> {gyro_out}")
+    elif gyro_rows:
+        print(f"Skipped {len(gyro_rows)} gyro rows (no output path given)")
 
 
 if __name__ == "__main__":
