@@ -101,8 +101,13 @@ static const struct bt_uuid_128 imu_svc_uuid = BT_UUID_INIT_128(
     BT_UUID_128_ENCODE(0x12345678, 0x1234, 0x1234, 0x1234, 0x123456789012));
 static const struct bt_uuid_128 imu_char_uuid = BT_UUID_INIT_128(
     BT_UUID_128_ENCODE(0x12345678, 0x1234, 0x1234, 0x1234, 0x123456789013));
+static const struct bt_uuid_128 earth_char_uuid = BT_UUID_INIT_128(
+    BT_UUID_128_ENCODE(0x12345678, 0x1234, 0x1234, 0x1234, 0x123456789014));
 
 static int16_t imu_data[6];
+
+/* [0..2]: eax, eay, eaz [mg]; [3]: vx [mm/s]; [4]: vy [mm/s]; [5]: is_stationary (0/1) */
+static int16_t earth_data[6];
 
 static ssize_t imu_read(
     struct bt_conn *conn,
@@ -114,7 +119,23 @@ static ssize_t imu_read(
     return bt_gatt_attr_read(conn, attr, buf, len, offset, imu_data, sizeof(imu_data));
 }
 
+static ssize_t earth_read(
+    struct bt_conn *conn,
+    const struct bt_gatt_attr *attr,
+    void *buf,
+    uint16_t len,
+    uint16_t offset)
+{
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, earth_data, sizeof(earth_data));
+}
+
 static void imu_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value)
+{
+    ARG_UNUSED(attr);
+    ARG_UNUSED(value);
+}
+
+static void earth_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value)
 {
     ARG_UNUSED(attr);
     ARG_UNUSED(value);
@@ -129,7 +150,14 @@ BT_GATT_SERVICE_DEFINE(
         imu_read,
         NULL,
         imu_data),
-    BT_GATT_CCC(imu_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),);
+    BT_GATT_CCC(imu_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+    BT_GATT_CHARACTERISTIC(&earth_char_uuid.uuid,
+        BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
+        BT_GATT_PERM_READ,
+        earth_read,
+        NULL,
+        earth_data),
+    BT_GATT_CCC(earth_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),);
 
 static int start_advertising(void)
 {
@@ -475,6 +503,15 @@ int main(void)
             imu_data[4] = clamp_i16(gyroscope.axis.y * 10.0f);
             imu_data[5] = clamp_i16(gyroscope.axis.z * 10.0f);
             bt_gatt_notify(NULL, &imu_svc.attrs[2], imu_data, sizeof(imu_data));
+
+            earth_data[0] = clamp_i16(earth_accel_g.axis.x * 1000.0f);
+            earth_data[1] = clamp_i16(earth_accel_g.axis.y * 1000.0f);
+            earth_data[2] = clamp_i16(earth_accel_g.axis.z * 1000.0f);
+            earth_data[3] = clamp_i16(vx * 1000.0f);
+            earth_data[4] = clamp_i16(vy * 1000.0f);
+            earth_data[5] = is_stationary ? 1 : 0;
+            bt_gatt_notify(NULL, &imu_svc.attrs[5], earth_data, sizeof(earth_data));
+    
             last_imu_notify_ms = now;
         }
 #endif /* CONFIG_BT */
