@@ -14,7 +14,7 @@ footpod_algo_config_t footpod_algo_default_config(void)
         .accel_thresh_g = 0.20f,
         .confirm_samples = 5,
         .min_step_time_ms = 250,
-        .min_step_len_m = 0.15f,
+        .min_step_len_m = 0.10f,
         .max_step_len_m = 3.0f,
         .speed_hold_ms = 2500,
     };
