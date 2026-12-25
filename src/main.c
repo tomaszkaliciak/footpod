@@ -17,19 +17,14 @@
 #endif /* CONFIG_BT */
 
 #include "Fusion/Fusion.h"
+#include "footpod_algo_types.h"
+#include "footpod_algo.h"
 
 LOG_MODULE_REGISTER(FOOTPOD, LOG_LEVEL_DBG);
 
 #define OUTPUT_MODE_3D 0
 
-#define RAD_TO_DEG 57.2957795f
-#define G_TO_MS2 9.80665f
 #define SAMPLE_RATE_HZ 100.0f
-
-#define ZUPT_GYRO_THRESH_DPS 25.0f
-#define ZUPT_ACCEL_THRESH_G 0.20f
-#define ZUPT_CONFIRM_SAMPLES 5
-#define MIN_STEP_TIME_MS 250
 
 #if defined(CONFIG_BT)
 
@@ -236,49 +231,18 @@ int main(void)
     }
 #endif
 
-    FusionBias bias;
-    FusionBiasInitialise(&bias);
-    const FusionBiasSettings bias_settings = {
-        .sampleRate = SAMPLE_RATE_HZ,
-        .stationaryThreshold = 3.0f,
-        .stationaryPeriod = 0.5f,
-    };
-    FusionBiasSetSettings(&bias, &bias_settings);
-
-    FusionAhrs ahrs;
-    FusionAhrsInitialise(&ahrs);
-    const FusionAhrsSettings ahrs_settings = {
-        .sampleRate = SAMPLE_RATE_HZ,
-        .convention = FusionConventionNwu,
-        .gain = 0.5f,
-        .gyroscopeRange = 2000.0f,
-        .accelerationRejection = 10.0f,
-        .magneticRejection = 0.0f,
-        .rejectionTimeout = 2.0f,
-    };
-    FusionAhrsSetSettings(&ahrs, &ahrs_settings);
-
     struct sensor_value accel[3];
     struct sensor_value gyro[3];
 
-    uint32_t steps = 0;
-    int zupt_count = 0;
-    bool is_stationary = true;
-    int64_t last_step_ms = k_uptime_get();
-
-    float vx = 0.0f, vy = 0.0f, vz = 0.0f;
-    float px = 0.0f, py = 0.0f;
-    float last_step_len_m = 0.0f;
-    float last_speed_ms = 0.0f;
-    uint8_t last_cadence_spm = 0;
-    float total_dist_m = 0.0f;
+    footpod_algo_config_t config = footpod_algo_default_config();
+    footpod_algo_t ctx;
+    int64_t last_time_ms = k_uptime_get();
+    footpod_algo_init(&ctx, &config, last_time_ms);
 
 #if defined(CONFIG_BT)
     int64_t last_notify_ms = 0;
     int64_t last_imu_notify_ms = 0;
 #endif
-
-    int64_t last_time_ms = k_uptime_get();
 
     while (1)
     {
@@ -315,105 +279,31 @@ int main(void)
         float ay_ms2 = (float)accel[1].val1 + (float)accel[1].val2 / 1000000.0f;
         float az_ms2 = (float)accel[2].val1 + (float)accel[2].val2 / 1000000.0f;
 
-        FusionVector accelerometer = {{
-            ax_ms2 / G_TO_MS2,
-            ay_ms2 / G_TO_MS2,
-            az_ms2 / G_TO_MS2,
-        }};
+        footpod_input_t input = {
+            .dt_s = dt,
+            .ax_ms2 = ax_ms2,
+            .ay_ms2 = ay_ms2,
+            .az_ms2 = az_ms2,
+            .gx_rad_s = (float)gyro[0].val1 + (float)gyro[0].val2 / 1000000.0f,
+            .gy_rad_s = (float)gyro[1].val1 + (float)gyro[1].val2 / 1000000.0f,
+            .gz_rad_s = (float)gyro[2].val1 + (float)gyro[2].val2 / 1000000.0f,
+            .now_ms = now,
+        };
 
-        FusionVector gyroscope = {{
-            ((float)gyro[0].val1 + (float)gyro[0].val2 / 1000000.0f) * RAD_TO_DEG,
-            ((float)gyro[1].val1 + (float)gyro[1].val2 / 1000000.0f) * RAD_TO_DEG,
-            ((float)gyro[2].val1 + (float)gyro[2].val2 / 1000000.0f) * RAD_TO_DEG,
-        }};
+        footpod_output_t output;
+        footpod_algo_update(&ctx, &input, &output);
 
-        gyroscope = FusionBiasUpdate(&bias, gyroscope);
-        FusionAhrsSetSamplePeriod(&ahrs, dt);
-        FusionAhrsUpdateNoMagnetometer(&ahrs, gyroscope, accelerometer);
-
-        FusionVector earth_accel_g = FusionAhrsGetEarthAcceleration(&ahrs);
-        float eax = earth_accel_g.axis.x * G_TO_MS2;
-        float eay = earth_accel_g.axis.y * G_TO_MS2;
-        float eaz = earth_accel_g.axis.z * G_TO_MS2;
-
-        float gyro_norm = sqrtf(gyroscope.axis.x * gyroscope.axis.x +
-                                gyroscope.axis.y * gyroscope.axis.y +
-                                gyroscope.axis.z * gyroscope.axis.z);
-        float acc_norm_g = sqrtf(accelerometer.axis.x * accelerometer.axis.x +
-                                 accelerometer.axis.y * accelerometer.axis.y +
-                                 accelerometer.axis.z * accelerometer.axis.z);
-        bool sample_stationary = (gyro_norm < ZUPT_GYRO_THRESH_DPS) &&
-                                 (fabsf(acc_norm_g - 1.0f) < ZUPT_ACCEL_THRESH_G);
-        if (sample_stationary)
+        if (output.step_committed)
         {
-            if (zupt_count < ZUPT_CONFIRM_SAMPLES)
-            {
-                zupt_count++;
-            }
-        }
-        else
-        {
-            zupt_count = 0;
-        }
-
-        if (zupt_count >= ZUPT_CONFIRM_SAMPLES)
-        {
-            if (!is_stationary)
-            {
-                int64_t step_duration_ms = now - last_step_ms;
-                float step_len = sqrtf(px * px + py * py);
-                if (step_duration_ms >= MIN_STEP_TIME_MS &&
-                    step_len > 0.15f && step_len < 3.0f)
-                {
-                    steps++;
-                    last_step_ms = now;
-                    last_step_len_m = step_len;
-                    total_dist_m += step_len;
-                    float step_duration_s = (float)step_duration_ms / 1000.0f;
-                    last_speed_ms = step_len / step_duration_s;
-
-                    float cadence = (60.0f / step_duration_s) * 2.0f;
-                    if (cadence > 255.0f)
-                    {
-                        cadence = 255.0f;
-                    }
-                    last_cadence_spm = (uint8_t)cadence;
 #if !OUTPUT_MODE_3D
-                    LOG_INF("Step #%u: len=%.2f m, v=%.2f m/s, cad=%u SPM, dist=%.2f m",
-                            steps, (double)last_step_len_m, (double)last_speed_ms,
-                            last_cadence_spm, (double)total_dist_m);
+            LOG_INF("Step #%u: len=%.2f m, v=%.2f m/s, cad=%u SPM, dist=%.2f m",
+                    output.steps, (double)output.last_step_len_m, (double)output.last_speed_ms,
+                    output.cadence_spm, (double)output.total_dist_m);
 #endif
-                }
-                else
-                {
-                    last_step_ms = now;
-                }
-                px = 0.0f;
-                py = 0.0f;
-            }
-            vx = 0.0f;
-            vy = 0.0f;
-            vz = 0.0f;
-            is_stationary = true;
-        }
-        else
-        {
-            is_stationary = false;
-            vx += eax * dt;
-            vy += eay * dt;
-            vz += eaz * dt;
-            px += vx * dt;
-            py += vy * dt;
-        }
-
-        if (is_stationary && (now - last_step_ms > 2500))
-        {
-            last_speed_ms = 0.0f;
-            last_cadence_spm = 0;
         }
 
 #if OUTPUT_MODE_3D
-        const FusionEuler euler = FusionQuaternionToEuler(FusionAhrsGetQuaternion(&ahrs));
+        const FusionEuler euler = FusionQuaternionToEuler(FusionAhrsGetQuaternion(&ctx.ahrs));
         printk("Orientation: %.2f, %.2f, %.2f\n",
                (double)euler.angle.yaw,
                (double)euler.angle.pitch,
@@ -426,15 +316,15 @@ int main(void)
         int64_t gy_u = (int64_t)gyro[1].val1 * 1000000LL + gyro[1].val2;
         int64_t gz_u = (int64_t)gyro[2].val1 * 1000000LL + gyro[2].val2;
         printk("%lld %lld %lld %lld %lld %lld %u\n",
-               ax_u, ay_u, az_u, gx_u, gy_u, gz_u, steps);
+               ax_u, ay_u, az_u, gx_u, gy_u, gz_u, output.steps);
 #endif
 
 #if defined(CONFIG_BT)
         footpod_data[0] = 0x03;
-        sys_put_le16((uint16_t)(last_speed_ms * 256.0f), &footpod_data[1]);
-        footpod_data[3] = last_cadence_spm;
-        sys_put_le16((uint16_t)(last_step_len_m * 100.0f), &footpod_data[4]);
-        sys_put_le32((uint32_t)(total_dist_m * 10.0f), &footpod_data[6]);
+        sys_put_le16((uint16_t)(output.last_speed_ms * 256.0f), &footpod_data[1]);
+        footpod_data[3] = output.cadence_spm;
+        sys_put_le16((uint16_t)(output.last_step_len_m * 100.0f), &footpod_data[4]);
+        sys_put_le32((uint32_t)(output.total_dist_m * 10.0f), &footpod_data[6]);
 
         if (now - last_notify_ms >= 500)
         {
@@ -444,21 +334,21 @@ int main(void)
 
         if (now - last_imu_notify_ms >= 100)
         {
-            uint16_t zupt_flag = is_stationary ? 1u : 0u;
+            uint16_t zupt_flag = output.is_stationary ? 1u : 0u;
 
-            earth_data[0] = clamp_i16(earth_accel_g.axis.x * 1000.0f);
-            earth_data[1] = clamp_i16(earth_accel_g.axis.y * 1000.0f);
-            earth_data[2] = clamp_i16(earth_accel_g.axis.z * 1000.0f);
-            earth_data[3] = clamp_i16(vx * 1000.0f);
-            earth_data[4] = clamp_i16(vy * 1000.0f);
+            earth_data[0] = clamp_i16(output.eax_g * 1000.0f);
+            earth_data[1] = clamp_i16(output.eay_g * 1000.0f);
+            earth_data[2] = clamp_i16(output.eaz_g * 1000.0f);
+            earth_data[3] = clamp_i16(output.vx * 1000.0f);
+            earth_data[4] = clamp_i16(output.vy * 1000.0f);
             earth_data[5] = (int16_t)(0x10u | zupt_flag);
             (void)bt_gatt_notify(NULL, &imu_svc.attrs[2], earth_data, sizeof(earth_data));
 
-            gyro_data[0] = clamp_i16(gyroscope.axis.x * 10.0f);
-            gyro_data[1] = clamp_i16(gyroscope.axis.y * 10.0f);
-            gyro_data[2] = clamp_i16(gyroscope.axis.z * 10.0f);
-            gyro_data[3] = clamp_i16(earth_accel_g.axis.z * 1000.0f);
-            gyro_data[4] = clamp_i16(vy * 1000.0f);
+            gyro_data[0] = clamp_i16(output.gyro_dps[0] * 10.0f);
+            gyro_data[1] = clamp_i16(output.gyro_dps[1] * 10.0f);
+            gyro_data[2] = clamp_i16(output.gyro_dps[2] * 10.0f);
+            gyro_data[3] = clamp_i16(output.eaz_g * 1000.0f);
+            gyro_data[4] = clamp_i16(output.vy * 1000.0f);
             gyro_data[5] = (int16_t)(0x20u | zupt_flag);
             (void)bt_gatt_notify(NULL, &imu_svc.attrs[2], gyro_data, sizeof(gyro_data));
 
