@@ -6,6 +6,7 @@ target_include_directories(app PRIVATE lib/Fusion)
 
 target_sources(app PRIVATE
     src/main.c
+    src/ble.c
     src/footpod_algo.c
     lib/Fusion/Fusion/FusionAhrs.c
     lib/Fusion/Fusion/FusionBias.c
