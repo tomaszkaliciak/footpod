@@ -21,13 +21,15 @@ int main(void)
 {
     int ret;
 
-    if (!device_is_ready(imu_vdd)) {
+    if (!device_is_ready(imu_vdd))
+    {
         LOG_ERR("LDO1 not ready!");
         return -1;
     }
 
     ret = regulator_enable(imu_vdd);
-    if (ret < 0 && ret != -EALREADY) {
+    if (ret < 0 && ret != -EALREADY)
+    {
         LOG_ERR("Failed to enable LDO1: %d", ret);
         return ret;
     }
@@ -35,19 +37,22 @@ int main(void)
     k_msleep(20);
 
     ret = device_init(imu);
-    if (ret < 0) {
+    if (ret < 0)
+    {
         LOG_ERR("IMU device_init failed: %d", ret);
         return ret;
     }
 
-    if (!device_is_ready(imu)) {
+    if (!device_is_ready(imu))
+    {
         LOG_ERR("IMU device not ready after init!");
         return -1;
     }
 
     LOG_INF("IMU init successful!");
 
-    if (ble_init() < 0) {
+    if (ble_init() < 0)
+    {
         LOG_WRN("BLE init failed, continuing without BLE");
     }
 
@@ -59,21 +64,25 @@ int main(void)
     int64_t last_time_ms = k_uptime_get();
     footpod_algo_init(&ctx, &config, last_time_ms);
 
-    while (1) {
+    while (1)
+    {
         ret = sensor_sample_fetch(imu);
-        if (ret < 0) {
+        if (ret < 0)
+        {
             LOG_ERR("Fetch error: %d", ret);
             return ret;
         }
 
         ret = sensor_channel_get(imu, SENSOR_CHAN_ACCEL_XYZ, accel);
-        if (ret < 0) {
+        if (ret < 0)
+        {
             LOG_ERR("Accel get error: %d", ret);
             return ret;
         }
 
         ret = sensor_channel_get(imu, SENSOR_CHAN_GYRO_XYZ, gyro);
-        if (ret < 0) {
+        if (ret < 0)
+        {
             LOG_ERR("Gyro get error: %d", ret);
             return ret;
         }
@@ -81,7 +90,8 @@ int main(void)
         int64_t now = k_uptime_get();
         float dt = (float)(now - last_time_ms) / 1000.0f;
         last_time_ms = now;
-        if (dt <= 0.0f || dt > 0.5f) {
+        if (dt <= 0.0f || dt > 0.5f)
+        {
             dt = 1.0f / SAMPLE_RATE_HZ;
         }
 
@@ -103,7 +113,8 @@ int main(void)
         footpod_output_t output;
         footpod_algo_update(&ctx, &input, &output);
 
-        if (output.step_committed) {
+        if (output.step_committed)
+        {
 #if !OUTPUT_MODE_3D
             LOG_INF("Step #%u: len=%.2f m, v=%.2f m/s, cad=%u SPM, dist=%.2f m",
                     output.steps, (double)output.last_step_len_m, (double)output.last_speed_ms,

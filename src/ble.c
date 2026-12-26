@@ -23,10 +23,12 @@ LOG_MODULE_REGISTER(FOOTPOD_BLE, LOG_LEVEL_INF);
 
 static int16_t clamp_i16(float v)
 {
-    if (v > 32767.0f) {
+    if (v > 32767.0f)
+    {
         return 32767;
     }
-    if (v < -32768.0f) {
+    if (v < -32768.0f)
+    {
         return -32768;
     }
     return (int16_t)v;
@@ -34,10 +36,12 @@ static int16_t clamp_i16(float v)
 
 static uint16_t clamp_u16(float v)
 {
-    if (v <= 0.0f) {
+    if (v <= 0.0f)
+    {
         return 0;
     }
-    if (v >= 65535.0f) {
+    if (v >= 65535.0f)
+    {
         return 65535;
     }
     return (uint16_t)v;
@@ -45,10 +49,12 @@ static uint16_t clamp_u16(float v)
 
 static uint32_t clamp_u32(float v)
 {
-    if (v <= 0.0f) {
+    if (v <= 0.0f)
+    {
         return 0;
     }
-    if (v >= 4294967040.0f) {
+    if (v >= 4294967040.0f)
+    {
         return UINT32_MAX;
     }
     return (uint32_t)v;
@@ -103,8 +109,7 @@ BT_GATT_SERVICE_DEFINE(
     BT_GATT_CHARACTERISTIC(&bt_uuid_rsc_feature.uuid,
                            BT_GATT_CHRC_READ,
                            BT_GATT_PERM_READ,
-                           rsc_feature_read, NULL, rsc_feature_data),
-);
+                           rsc_feature_read, NULL, rsc_feature_data), );
 
 /* --- Optional Earth-frame IMU service --- */
 
@@ -143,8 +148,7 @@ BT_GATT_SERVICE_DEFINE(
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
                            BT_GATT_PERM_READ,
                            imu_read, NULL, earth_data),
-    BT_GATT_CCC(imu_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
-);
+    BT_GATT_CCC(imu_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE), );
 #endif /* CONFIG_FOOTPOD_EARTH_BLE */
 
 /* --- Optional raw IMU streaming service --- */
@@ -155,7 +159,8 @@ static const struct bt_uuid_128 raw_imu_svc_uuid = BT_UUID_INIT_128(
 static const struct bt_uuid_128 raw_imu_char_uuid = BT_UUID_INIT_128(
     BT_UUID_128_ENCODE(0x12345678, 0x1234, 0x1234, 0x1234, 0x123456789015));
 
-struct raw_imu_sample {
+struct raw_imu_sample
+{
     uint32_t timestamp_ms;
     int16_t ax, ay, az; /* m/s^2 * 100 */
     int16_t gx, gy, gz; /* rad/s * 100 (bias-corrected) */
@@ -189,8 +194,7 @@ BT_GATT_SERVICE_DEFINE(
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
                            BT_GATT_PERM_READ,
                            raw_imu_read, NULL, &raw_imu_buf),
-    BT_GATT_CCC(raw_imu_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
-);
+    BT_GATT_CCC(raw_imu_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE), );
 #endif /* CONFIG_FOOTPOD_RAW_IMU_BLE */
 
 /* --- Advertising and connection management --- */
@@ -211,7 +215,8 @@ static int start_advertising(void)
         BT_GAP_ADV_FAST_INT_MIN_2, BT_GAP_ADV_FAST_INT_MAX_2, NULL);
 
     int err = bt_le_adv_start(param, ad, ARRAY_SIZE(ad), NULL, 0);
-    if (err && err != -EALREADY) {
+    if (err && err != -EALREADY)
+    {
         LOG_ERR("Advertising failed to start: %d", err);
         return err;
     }
@@ -249,13 +254,15 @@ int ble_init(void)
     const struct device *bt_power = DEVICE_DT_GET(DT_NODELABEL(gpio1));
     int err;
 
-    if (!device_is_ready(bt_power)) {
+    if (!device_is_ready(bt_power))
+    {
         LOG_ERR("GPIO1 device not ready!");
         return -ENODEV;
     }
 
     err = gpio_pin_configure(bt_power, 12, GPIO_OUTPUT_ACTIVE | GPIO_ACTIVE_HIGH);
-    if (err < 0) {
+    if (err < 0)
+    {
         LOG_ERR("Failed to configure GPIO1_12 (power_en): %d", err);
         return err;
     }
@@ -263,7 +270,8 @@ int ble_init(void)
     k_msleep(10);
 
     err = bt_enable(NULL);
-    if (err) {
+    if (err)
+    {
         LOG_ERR("Bluetooth init failed: %d", err);
         return err;
     }
@@ -291,11 +299,13 @@ static void notify_if_enabled(const struct bt_gatt_attr *attr,
                               uint16_t len,
                               bool enabled)
 {
-    if (!enabled || !attr) {
+    if (!enabled || !attr)
+    {
         return;
     }
     int err = bt_gatt_notify(NULL, attr, data, len);
-    if (err && err != -ENOTCONN) {
+    if (err && err != -ENOTCONN)
+    {
         LOG_WRN("BLE notify failed: %d", err);
     }
 }
@@ -308,7 +318,8 @@ void ble_update_rsc(const footpod_output_t *out, int64_t now_ms)
     sys_put_le16(clamp_u16(out->last_step_len_m * 100.0f), &footpod_data[4]);
     sys_put_le32(clamp_u32(out->total_dist_m * 10.0f), &footpod_data[6]);
 
-    if (now_ms - last_rsc_notify_ms >= RSC_NOTIFY_INTERVAL_MS) {
+    if (now_ms - last_rsc_notify_ms >= RSC_NOTIFY_INTERVAL_MS)
+    {
         notify_if_enabled(rsc_meas_attr, footpod_data, sizeof(footpod_data),
                           rsc_notify_enabled);
         last_rsc_notify_ms = now_ms;
@@ -318,7 +329,8 @@ void ble_update_rsc(const footpod_output_t *out, int64_t now_ms)
 void ble_update_earth(const footpod_output_t *out, int64_t now_ms)
 {
 #if defined(CONFIG_FOOTPOD_EARTH_BLE)
-    if (now_ms - last_earth_notify_ms < EARTH_NOTIFY_INTERVAL_MS) {
+    if (now_ms - last_earth_notify_ms < EARTH_NOTIFY_INTERVAL_MS)
+    {
         return;
     }
 
