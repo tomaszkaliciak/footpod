@@ -1,4 +1,25 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.11"
+# ///
+
+"""
+Parse nRF Connect BLE log into Earth and Gyro frame CSVs.
+
+Reads an nRF Connect notification log containing hex values for two
+characteristics (Earth frame 0x10, Gyro frame 0x20) and writes CSVs.
+
+Output Earth CSV columns:
+    earth_accel_x_g, earth_accel_y_g, earth_accel_z_g, vx_ms, vy_ms, is_stationary
+    Units: accel in g, velocity in m/s
+
+Output Gyro CSV columns:
+    gyro_x_dps, gyro_y_dps, gyro_z_dps, earth_accel_z_g, vy_ms, is_stationary
+    Units: gyro in deg/s, accel in g, velocity in m/s
+
+Usage:
+    python parse_nrfconnect.py <nrfconnect.txt> <earth.csv> [gyro.csv]
+"""
 
 import csv
 import re

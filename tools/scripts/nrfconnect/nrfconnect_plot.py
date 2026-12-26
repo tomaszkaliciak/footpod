@@ -9,6 +9,22 @@
 # ]
 # ///
 
+"""
+Plot Earth and Gyro BLE frames from an nRF Connect notification log.
+
+Parses hex notification values for Earth frame (0x10) and Gyro frame (0x20),
+plots each channel, and optionally saves CSVs and PNGs.
+
+Units match parse_nrfconnect.py output:
+    Earth: accel in g, velocity in m/s
+    Gyro:  gyro in deg/s, accel in g, velocity in m/s
+
+Usage:
+    python nrfconnect_plot.py <nrfconnect.txt> [--earth-csv EARTH.csv]
+        [--gyro-csv GYRO.csv] [--earth-output EARTH.png]
+        [--gyro-output GYRO.png]
+"""
+
 import argparse
 import re
 import struct

@@ -3,6 +3,17 @@
 # dependencies = ["pyserial"]
 # ///
 
+"""
+Collect IMU data from FootPod over UART (USB cable).
+
+Output CSV columns:
+    dt_s, ax_ms2, ay_ms2, az_ms2, gx_rad_s, gy_rad_s, gz_rad_s
+
+Units (from UART printk):
+    ax_ms2  = m/s^2   (from sensor units 1e-6 -> m/s^2)
+    gx_rad_s = rad/s  (from sensor units 1e-6, optionally * pi/180 -> deg/s)
+"""
+
 import argparse
 import csv
 import re

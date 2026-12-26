@@ -80,8 +80,10 @@ static const struct bt_uuid_128 imu_svc_uuid = BT_UUID_INIT_128(
 static const struct bt_uuid_128 imu_char_uuid = BT_UUID_INIT_128(
     BT_UUID_128_ENCODE(0x12345678, 0x1234, 0x1234, 0x1234, 0x123456789013));
 
+#if defined(CONFIG_BT) && defined(CONFIG_FOOTPOD_EARTH_BLE)
 static int16_t earth_data[6];
 static int16_t gyro_data[6];
+#endif
 
 static ssize_t imu_read(
     struct bt_conn *conn,
@@ -109,6 +111,51 @@ BT_GATT_SERVICE_DEFINE(
         NULL,
         earth_data),
     BT_GATT_CCC(imu_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),);
+
+#if defined(CONFIG_BT) && defined(CONFIG_FOOTPOD_RAW_IMU_BLE)
+static const struct bt_uuid_128 raw_imu_svc_uuid = BT_UUID_INIT_128(
+    BT_UUID_128_ENCODE(0x12345678, 0x1234, 0x1234, 0x1234, 0x123456789014));
+static const struct bt_uuid_128 raw_imu_char_uuid = BT_UUID_INIT_128(
+    BT_UUID_128_ENCODE(0x12345678, 0x1234, 0x1234, 0x1234, 0x123456789015));
+
+struct raw_imu_sample {
+    uint32_t timestamp_ms;
+    int16_t ax, ay, az;      /* accelerometer, m/s^2 * 100 */
+    int16_t gx, gy, gz;      /* gyroscope, rad/s * 100 */
+    uint8_t step_flag;       /* 1 when a step was committed in this cycle */
+} __packed;
+
+static struct raw_imu_sample raw_imu_buf;
+
+static ssize_t raw_imu_read(
+    struct bt_conn *conn,
+    const struct bt_gatt_attr *attr,
+    void *buf,
+    uint16_t len,
+    uint16_t offset)
+{
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, &raw_imu_buf,
+                             sizeof(raw_imu_buf));
+}
+
+static void raw_imu_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value)
+{
+    ARG_UNUSED(attr);
+    ARG_UNUSED(value);
+}
+
+BT_GATT_SERVICE_DEFINE(
+    raw_imu_svc,
+    BT_GATT_PRIMARY_SERVICE(&raw_imu_svc_uuid.uuid),
+    BT_GATT_CHARACTERISTIC(
+        &raw_imu_char_uuid.uuid,
+        BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
+        BT_GATT_PERM_READ,
+        raw_imu_read,
+        NULL,
+        &raw_imu_buf),
+    BT_GATT_CCC(raw_imu_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),);
+#endif /* CONFIG_BT && CONFIG_FOOTPOD_RAW_IMU_BLE */
 
 static int start_advertising(void)
 {
@@ -241,7 +288,9 @@ int main(void)
 
 #if defined(CONFIG_BT)
     int64_t last_notify_ms = 0;
+#if defined(CONFIG_FOOTPOD_EARTH_BLE)
     int64_t last_imu_notify_ms = 0;
+#endif
 #endif
 
     while (1)
@@ -332,6 +381,7 @@ int main(void)
             last_notify_ms = now;
         }
 
+#if defined(CONFIG_BT) && defined(CONFIG_FOOTPOD_EARTH_BLE)
         if (now - last_imu_notify_ms >= 100)
         {
             uint16_t zupt_flag = output.is_stationary ? 1u : 0u;
@@ -354,7 +404,23 @@ int main(void)
 
             last_imu_notify_ms = now;
         }
-#endif /* CONFIG_BT */
+#endif
+
+#if defined(CONFIG_BT) && defined(CONFIG_FOOTPOD_RAW_IMU_BLE)
+        raw_imu_buf.timestamp_ms = (uint32_t)now;
+        /* accel: m/s^2 * 100 -> int16 (16 g FS = 157 m/s^2 * 100 = 15 700, fits i16) */
+        raw_imu_buf.ax = clamp_i16(ax_ms2 * 100.0f);
+        raw_imu_buf.ay = clamp_i16(ay_ms2 * 100.0f);
+        raw_imu_buf.az = clamp_i16(az_ms2 * 100.0f);
+        /* gyro: rad/s * 100 -> int16 (gyro_dps in deg/s, convert to rad/s) */
+        raw_imu_buf.gx = clamp_i16(output.gyro_dps[0] / 57.29577951308232f * 100.0f);
+        raw_imu_buf.gy = clamp_i16(output.gyro_dps[1] / 57.29577951308232f * 100.0f);
+        raw_imu_buf.gz = clamp_i16(output.gyro_dps[2] / 57.29577951308232f * 100.0f);
+        raw_imu_buf.step_flag = output.step_committed ? 1 : 0;
+
+        bt_gatt_notify(NULL, &raw_imu_svc.attrs[2], &raw_imu_buf,
+                       sizeof(raw_imu_buf));
+#endif /* CONFIG_BT && CONFIG_FOOTPOD_RAW_IMU_BLE */
         k_msleep(10);
     }
 }

@@ -9,6 +9,20 @@
 # ]
 # ///
 
+"""
+Plot raw IMU channels from a UART CSV file.
+
+Reads a CSV produced by tools/scripts/uart/uart_to_csv.py and plots
+accelerometer and gyroscope channels in a 3x2 grid with interactive cursor.
+
+Input CSV columns (from uart_to_csv.py):
+    dt_s, ax_ms2, ay_ms2, az_ms2, gx_rad_s, gy_rad_s, gz_rad_s
+    Units: accel in m/s^2, gyro in rad/s (optionally converted to deg/s with --gyro-deg)
+
+Usage:
+    python uart_csv_plot.py <input.csv> [--output OUT.png] [--gyro-deg]
+"""
+
 import argparse
 import sys
 from pathlib import Path
